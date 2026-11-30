@@ -698,12 +698,15 @@ const CONFIG = {
   tagline: "Suka membangun sistem yang menghubungkan dunia digital dan fisik — dari baris kode sampai sensor yang menyala.",
   about: "Saya <strong>Jans Fahrel Adiputra Manurung</strong>, seorang yang tertarik pada pengembangan perangkat lunak dan Internet of Things. Saya senang membangun sesuatu dari nol — mulai dari merancang logika program, menyusun rangkaian elektronik, sampai menghubungkan keduanya jadi satu sistem yang jalan. Selalu belajar hal baru dan terbuka untuk kolaborasi maupun peluang kerja.",
   fotoProfil: "WhatsApp Image 2026-08-05 at 20.18.19.jpeg",
-  cvFile: "CV_Jans_Fahrel_Adiputra_Manurung_Updated.pdf",
+  cvFile: "CV_Jans_Fahrel_Adiputra_Manurung.pdf",
   whatsapp: "6287730604407",
   pesanWaDefault: "Halo Jans, saya lihat portfolio kamu dan mau ngobrol lebih lanjut!",
   linkedin: "https://www.linkedin.com/in/jans-fahrel-b58b31352/",
   github: "https://github.com/jansfahrel",
   email: "jansfahrel@gmail.com",
+  /* URL Cloudflare Worker yang menyimpan API key ChatGPT (lihat chat-worker.js).
+     Kosongkan ("") supaya chatbot pakai jawaban bawaan saja. JANGAN taruh API key di sini. */
+  aiEndpoint: "chat-worker.js",
   footer: "Jangan ragu untuk menghubungi saya jika ada pertanyaan atau peluang kolaborasi. Terima kasih telah mengunjungi portofolio saya!"
 };
 
@@ -880,7 +883,10 @@ const skillTotal = Object.values(SKILLS).reduce((a,b)=>a+b.length,0);
     const card = document.createElement('article');
     card.className = 'card cert-card' + (i>=CERTS_INITIAL?' hidden-extra':'');
     card.style.setProperty('--i', i);
-    const thumbInner = c.image
+    const isPdf = /\.pdf$/i.test(c.image || '');
+    const thumbInner = isPdf
+      ? `<div class="cert-ph" aria-hidden="true">📄 Sertifikat (PDF) — klik untuk membuka</div>`
+      : c.image
       ? `<img src="${c.image}" alt="" loading="lazy" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'cert-ph',textContent:'Gambar belum diunggah'}))">`
       : `<div class="cert-ph" aria-hidden="true">—</div>`;
     const hasLink = c.link && c.link !== "#";
@@ -901,6 +907,7 @@ const skillTotal = Object.values(SKILLS).reduce((a,b)=>a+b.length,0);
   $('certificatesContainer').addEventListener('click', e=>{
     const b = e.target.closest('[data-lb]'); if (!b || b.disabled) return;
     const c = CERTIFICATES[+b.dataset.lb]; if (!c || !c.image) return;
+    if (/\.pdf$/i.test(c.image)) { window.open(c.image, '_blank', 'noopener'); return; }
     $('lbImg').src = c.image; $('lbImg').alt = `Sertifikat: ${c.title}`;
     $('lbCap').textContent = `${c.issuer} · ${c.date}`;
     if (typeof lb.showModal === 'function') lb.showModal(); else window.open(c.image, '_blank', 'noopener');
@@ -1284,11 +1291,39 @@ addEventListener('pointermove', e=>{ pointer.x = e.clientX; pointer.y = e.client
       }, 380 + Math.min(text.length*2, 520));
     }));
   }
+  /* ChatGPT lewat Worker (API key tersimpan di server, bukan di sini) */
+  const history = [];
+  let busy = false;
+  async function askAI(q){
+    history.push({ role:'user', content:q });
+    while (history.length > 12) history.shift();
+    const ctrl = new AbortController(); const to = setTimeout(()=>ctrl.abort(), 20000);
+    try {
+      const r = await fetch(CONFIG.aiEndpoint, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ messages: history }), signal: ctrl.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const reply = (d.reply || '').trim();
+      if (!reply) throw new Error('kosong');
+      history.push({ role:'assistant', content: reply });
+      return reply;
+    } catch (e) { history.pop(); throw e; }
+    finally { clearTimeout(to); }
+  }
   function send(v){
-    v = v.trim(); if (!v) return;
+    v = v.trim(); if (!v || busy) return;
     const l = addLine('user'); l.querySelector('.txt').textContent = v;
-    if (/^(clear|cls|bersihkan)$/i.test(v)) { setTimeout(()=>{ body.innerHTML=''; say('Layar dibersihkan. Ketik "help" untuk daftar perintah.'); }, 200); return; }
-    const a = answer(v); say(a.text, a.actions);
+    if (/^(clear|cls|bersihkan)$/i.test(v)) { history.length = 0; setTimeout(()=>{ body.innerHTML=''; say('Layar dibersihkan. Ketik "help" untuk daftar perintah.'); }, 200); return; }
+    const local = answer(v);
+    const isCommand = /^(help|bantuan|menu|skill|proyek|sertifikat|cv|kontak)$/i.test(v);
+    if (!CONFIG.aiEndpoint || isCommand) { say(local.text, local.actions); return; }
+    busy = true;
+    const typing = document.createElement('div'); typing.className = 'typing'; typing.setAttribute('aria-hidden','true');
+    typing.innerHTML = '<span></span><span></span><span></span>';
+    queue.then(()=>{ body.appendChild(typing); scroll(); });
+    askAI(v)
+      .then(reply => { typing.remove(); const wantsContact = /whatsapp|hubungi|kontak|email/i.test(reply); say(reply, wantsContact ? contactAction : undefined); })
+      .catch(() => { typing.remove(); say(local.text, local.actions); })
+      .finally(() => { busy = false; });
   }
   $('chatForm').addEventListener('submit', e=>{ e.preventDefault(); send(input.value); input.value = ''; });
   ["skill","proyek","sertifikat","cv","kontak"].forEach(c=>{
